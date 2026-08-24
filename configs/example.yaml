@@ -1,0 +1,30 @@
+scan:
+  timeout: 2m
+  max_file_bytes: 4194304
+  max_files: 10000
+  max_depth: 6
+  redact_paths: false
+  paths: []
+analysis:
+  expiring_days: 30
+  max_validity_days: 8250
+  severity_weights:
+    info: 0
+    low: 5
+    medium: 25
+    high: 60
+    critical: 100
+api:
+  listen: 127.0.0.1:8787
+  database: certstore-sentry.db
+  max_concurrent_scans: 1
+  # Non-loopback listening requires remote_enabled plus a non-empty token in
+  # the environment variable named by token_env. Keep remote access disabled
+  # unless it is explicitly required, and terminate TLS at a reverse proxy.
+  remote_enabled: false
+  token_env: CERTSTORE_SENTRY_API_TOKEN
+  allowed_origins:
+    - http://localhost:18793
+    - http://127.0.0.1:18793
+    - http://localhost:18794
+    - http://127.0.0.1:18794

@@ -1,0 +1,21 @@
+scan:
+  paths: []
+  max_file_bytes: 4194304
+  max_files: 10000
+  max_depth: 6
+  timeout: 2m
+  redact_paths: true
+analysis:
+  expiring_days: 30
+  max_validity_days: 8250
+api:
+  listen: 127.0.0.1:8787
+  database: certstore-sentry.db
+  max_concurrent_scans: 1
+  remote_enabled: false
+  token_env: CERTSTORE_SENTRY_API_TOKEN
+  allowed_origins:
+    - http://127.0.0.1:8080
+    - http://localhost:8080
+    - http://127.0.0.1:18796
+    - http://localhost:18796

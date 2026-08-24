@@ -1,0 +1,302 @@
+openapi: 3.0.3
+info:
+  title: CertStoreSentry HTTP API
+  version: 1.0.0
+  description: Read-only certificate inventory, findings, scan history, and approved-state baselines.
+servers:
+  - url: http://127.0.0.1:8787
+    description: Default loopback endpoint
+security:
+  - {}
+  - bearerAuth: []
+paths:
+  /healthz:
+    get:
+      summary: Liveness check
+      responses:
+        '200': {description: Healthy, content: {application/json: {schema: {$ref: '#/components/schemas/Status'}}}}
+  /readyz:
+    get:
+      summary: Readiness check
+      responses:
+        '200': {description: Ready, content: {application/json: {schema: {$ref: '#/components/schemas/Status'}}}}
+  /api/v1/version:
+    get:
+      summary: Backend and API schema versions
+      responses:
+        '200': {description: Version information, content: {application/json: {schema: {$ref: '#/components/schemas/Version'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /api/v1/dashboard:
+    get:
+      summary: Aggregate the latest scan for the dashboard
+      responses:
+        '200': {description: Dashboard data, content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /api/v1/scans:
+    get:
+      summary: List completed scans
+      parameters:
+        - {$ref: '#/components/parameters/Page'}
+        - {$ref: '#/components/parameters/PageSize'}
+        - {name: status, in: query, schema: {type: string, enum: [completed]}}
+        - {name: from, in: query, schema: {type: string, format: date-time}}
+        - {name: to, in: query, schema: {type: string, format: date-time}}
+      responses:
+        '200': {description: Scan page, content: {application/json: {schema: {type: object, required: [schema_version, scans, pagination], properties: {schema_version: {type: string}, scans: {type: array, items: {$ref: '#/components/schemas/ScanSummary'}}, pagination: {$ref: '#/components/schemas/Pagination'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+    post:
+      summary: Run a scan synchronously or asynchronously
+      parameters:
+        - name: Prefer
+          in: header
+          schema: {type: string, example: respond-async}
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                store: {type: string}
+                scope: {type: string}
+      responses:
+        '201': {description: Completed scan, content: {application/json: {schema: {$ref: '#/components/schemas/Scan'}}}}
+        '202': {description: Accepted asynchronous scan job, content: {application/json: {schema: {type: object, properties: {schema_version: {type: string}, job: {$ref: '#/components/schemas/ScanJob'}}}}}}
+        '409': {description: Asynchronous scan already in progress, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '429': {description: Synchronous scan concurrency limit, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  /api/v1/scan-jobs/{id}:
+    get:
+      summary: Poll an asynchronous scan
+      parameters:
+        - {$ref: '#/components/parameters/ID'}
+      responses:
+        '200': {description: Job state, content: {application/json: {schema: {type: object, properties: {schema_version: {type: string}, job: {$ref: '#/components/schemas/ScanJob'}}}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/scans/{id}:
+    get:
+      summary: Get a complete scan
+      parameters:
+        - {$ref: '#/components/parameters/ID'}
+      responses:
+        '200': {description: Complete scan, content: {application/json: {schema: {$ref: '#/components/schemas/Scan'}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/scans/{id}/certificates:
+    get:
+      summary: Get all certificates for a scan (compatibility endpoint)
+      parameters:
+        - {$ref: '#/components/parameters/ID'}
+      responses:
+        '200': {description: Certificate list, content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+  /api/v1/scans/{id}/findings:
+    get:
+      summary: Get all findings for a scan (compatibility endpoint)
+      parameters:
+        - {$ref: '#/components/parameters/ID'}
+      responses:
+        '200': {description: Finding list, content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+  /api/v1/certificates:
+    get:
+      summary: Search and page certificates from a selected or latest scan
+      parameters:
+        - {$ref: '#/components/parameters/Page'}
+        - {$ref: '#/components/parameters/PageSize'}
+        - {name: scan_id, in: query, schema: {type: string}}
+        - {name: q, in: query, schema: {type: string}, description: Subject, issuer, serial, or SHA-256 substring}
+        - {name: platform, in: query, schema: {type: string}}
+        - {name: store, in: query, schema: {type: string}}
+        - {name: scope, in: query, schema: {type: string}}
+        - {name: ca_type, in: query, schema: {type: string, enum: [root, intermediate, end_entity]}}
+        - {name: validity, in: query, schema: {type: string, enum: [valid, expired, expiring_30, not_yet_valid]}}
+        - {name: algorithm, in: query, schema: {type: string}}
+        - {name: severity, in: query, schema: {type: string, enum: [critical, high, medium, low, info, needs_review]}}
+        - {name: sort, in: query, schema: {type: string, enum: [sha256, subject, issuer, not_after, not_before, collected_at]}}
+        - {name: order, in: query, schema: {type: string, enum: [asc, desc]}}
+        - {name: view, in: query, description: certificate deduplicates by SHA-256; installation returns one record per location, schema: {type: string, enum: [certificate, installation], default: certificate}}
+      responses:
+        '200': {description: Certificate page, content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+  /api/v1/certificates/{fingerprint}:
+    get:
+      summary: Get the latest observation of one certificate
+      parameters:
+        - {name: fingerprint, in: path, required: true, schema: {type: string, pattern: '^[0-9a-fA-F]{64}$'}}
+      responses:
+        '200': {description: Certificate without PEM, content: {application/json: {schema: {$ref: '#/components/schemas/Certificate'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/findings:
+    get:
+      summary: Filter and page findings
+      parameters:
+        - {$ref: '#/components/parameters/Page'}
+        - {$ref: '#/components/parameters/PageSize'}
+        - {name: scan_id, in: query, schema: {type: string}}
+        - {name: q, in: query, schema: {type: string}}
+        - {name: rule_id, in: query, schema: {type: string}}
+        - {name: severity, in: query, schema: {type: string}}
+        - {name: platform, in: query, schema: {type: string}}
+      responses:
+        '200': {description: Finding page, content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+  /api/v1/diff:
+    get:
+      summary: Compare two saved scans
+      parameters:
+        - {name: from_scan, in: query, required: true, schema: {type: string}}
+        - {name: to_scan, in: query, required: true, schema: {type: string}}
+      responses:
+        '200': {description: Deterministic changes, content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/baselines:
+    get:
+      summary: List approved-state baselines
+      responses:
+        '200': {description: Baseline list, content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+    post:
+      summary: Create a baseline from a saved scan
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [scan_id]
+              properties:
+                scan_id: {type: string}
+                id: {type: string}
+      responses:
+        '201': {description: Baseline created, content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/baselines/{id}:
+    get:
+      summary: Get and verify a baseline digest
+      parameters:
+        - {$ref: '#/components/parameters/ID'}
+      responses:
+        '200': {description: Verified baseline, content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/baselines/{id}/diff:
+    post:
+      summary: Compare a baseline with a saved scan
+      parameters:
+        - {$ref: '#/components/parameters/ID'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [scan_id], properties: {scan_id: {type: string}}}
+      responses:
+        '200': {description: Deterministic changes, content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+  parameters:
+    Page: {name: page, in: query, schema: {type: integer, minimum: 1, default: 1}}
+    PageSize: {name: page_size, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}
+    ID: {name: id, in: path, required: true, schema: {type: string}}
+  responses:
+    BadRequest: {description: Invalid request, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    Unauthorized: {description: Authentication required, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    NotFound: {description: Resource not found, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  schemas:
+    Status:
+      type: object
+      required: [status]
+      properties: {status: {type: string}}
+    Version:
+      type: object
+      required: [schema_version, api_schema_version, version]
+      properties:
+        schema_version: {type: string, example: '1.0'}
+        api_schema_version: {type: string, example: '1.0'}
+        version: {type: string, example: dev}
+    Pagination:
+      type: object
+      required: [page, page_size, total, has_more]
+      properties:
+        page: {type: integer}
+        page_size: {type: integer}
+        total: {type: integer}
+        has_more: {type: boolean}
+    ScanSummary:
+      type: object
+      required: [id, status, started_at, completed_at, platform, certificate_count, finding_count, risk_score, risk_level]
+      properties:
+        id: {type: string}
+        status: {type: string, enum: [completed]}
+        started_at: {type: string, format: date-time}
+        completed_at: {type: string, format: date-time}
+        platform: {type: string, enum: [windows, linux, darwin]}
+        certificate_count: {type: integer}
+        finding_count: {type: integer}
+        risk_score: {type: integer}
+        risk_level: {type: string}
+    ScanJob:
+      type: object
+      required: [id, status, started_at]
+      properties:
+        id: {type: string}
+        status: {type: string, enum: [running, completed, failed]}
+        scan_id: {type: string}
+        error: {type: string}
+        started_at: {type: string, format: date-time}
+        completed_at: {type: string, format: date-time}
+    Scan:
+      type: object
+      required: [schema_version, id, started_at, completed_at, platform, certificates, findings, risk_score, risk_level]
+      properties:
+        schema_version: {type: string}
+        id: {type: string}
+        started_at: {type: string, format: date-time}
+        completed_at: {type: string, format: date-time}
+        platform: {type: string}
+        certificates: {type: array, items: {$ref: '#/components/schemas/Certificate'}}
+        findings: {type: array, items: {$ref: '#/components/schemas/Finding'}}
+        risk_score: {type: integer}
+        risk_level: {type: string}
+        warnings: {type: array, items: {type: string}}
+    Certificate:
+      type: object
+      required: [sha256, sha1, subject, issuer, serial_number, not_before, not_after, locations]
+      additionalProperties: true
+      properties:
+        sha256: {type: string}
+        sha1: {type: string}
+        subject: {type: string}
+        issuer: {type: string}
+        serial_number: {type: string}
+        not_before: {type: string, format: date-time}
+        not_after: {type: string, format: date-time}
+        locations: {type: array, items: {type: object, additionalProperties: true}}
+        first_seen: {type: string, format: date-time, description: Present on the certificate detail endpoint}
+        last_seen: {type: string, format: date-time, description: Present on the certificate detail endpoint}
+        baseline_status: {type: string, enum: [not_evaluated, approved, not_in_latest_baseline], description: Present on the certificate detail endpoint}
+        baseline_id: {type: string, description: Latest baseline identifier when one exists}
+    Finding:
+      type: object
+      required: [rule_id, title, severity, fact, risk, fingerprint, review]
+      additionalProperties: true
+      properties:
+        rule_id: {type: string}
+        title: {type: string}
+        severity: {type: string, enum: [critical, high, medium, low, info, needs_review]}
+        fact: {type: string}
+        risk: {type: string}
+        fingerprint: {type: string}
+        review: {type: string}
+    Error:
+      type: object
+      required: [schema_version, error]
+      properties:
+        schema_version: {type: string}
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: {type: string}
+            message: {type: string}
